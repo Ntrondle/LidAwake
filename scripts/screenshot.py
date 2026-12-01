@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_PATH = ROOT / "assets" / "screenshot.png"
-SCALE = 3  # 3x supersampled capture downsampled to crisp 2x Retina
+SCALE = 2  # Native macOS @2x Retina for full CoreUI compatibility and razor-sharp output
 
 
 def find_binary() -> Path:
@@ -249,15 +249,10 @@ def main() -> None:
         canvas = paste_with_macos_shadow(canvas, pop_l, pop_l_mask, (left_x, pop_y), s)
         canvas = paste_with_macos_shadow(canvas, pop_r, pop_r_mask, (right_x, pop_y), s)
 
-        # Downsample cleanly from 3x supersampled render to crisp 2x Retina
-        target_w = round(total_w * 2 / SCALE)
-        target_h = round(total_h * 2 / SCALE)
-        final = canvas.resize((target_w, target_h), Image.Resampling.LANCZOS)
-
         OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-        # Save lossless 32-bit RGBA PNG (no pngquant palette loss so text & shadows stay razor-sharp)
-        final.save(OUT_PATH, format="PNG", optimize=True)
-        print(f"Saved {OUT_PATH} ({final.width}x{final.height}, {OUT_PATH.stat().st_size} bytes)")
+        # Save native @2x lossless 32-bit RGBA PNG (no scaling or palette loss)
+        canvas.save(OUT_PATH, format="PNG", optimize=True)
+        print(f"Saved {OUT_PATH} ({canvas.width}x{canvas.height}, {OUT_PATH.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

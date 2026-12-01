@@ -12,7 +12,7 @@ enum ScreenshotCapture {
         let state = (env["LIDAWAKE_SCREENSHOT_STATE"] ?? "active").lowercased()
         let showOptions = ["1", "true", "yes"].contains((env["LIDAWAKE_SCREENSHOT_OPTIONS"] ?? "0").lowercased())
         let isDark = (env["LIDAWAKE_SCREENSHOT_APPEARANCE"] ?? "light").lowercased() == "dark"
-        let scale = CGFloat(Double(env["LIDAWAKE_SCREENSHOT_SCALE"] ?? "3") ?? 3.0)
+        let scale = CGFloat(Double(env["LIDAWAKE_SCREENSHOT_SCALE"] ?? "2") ?? 2.0)
 
         tryEnableHiDPIDisplayMode()
 
@@ -90,25 +90,6 @@ enum ScreenshotCapture {
         }
     }
 
-    private static func applyContentsScale(_ layer: CALayer, scale: CGFloat) {
-        layer.contentsScale = scale
-        layer.setNeedsDisplay()
-        if let sublayers = layer.sublayers {
-            for sub in sublayers {
-                applyContentsScale(sub, scale: scale)
-            }
-        }
-    }
-
-    private static func displayLayersRecursively(_ layer: CALayer) {
-        layer.displayIfNeeded()
-        if let sublayers = layer.sublayers {
-            for sub in sublayers {
-                displayLayersRecursively(sub)
-            }
-        }
-    }
-
     private static func renderViewToPNG<V: View>(
         _ view: V,
         appearance: NSAppearance?,
@@ -157,73 +138,36 @@ enum ScreenshotCapture {
         let pixelsWide = max(1, Int(ceil(targetBounds.width * scale)))
         let pixelsHigh = max(1, Int(ceil(targetBounds.height * scale)))
 
-        if let rootLayer = hostingView.layer {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            applyContentsScale(rootLayer, scale: scale)
-            CATransaction.commit()
-            CATransaction.flush()
-
-            let drawBlock = {
-                displayLayersRecursively(rootLayer)
-            }
-            if let appearance {
-                appearance.performAsCurrentDrawingAppearance(drawBlock)
-            } else {
-                drawBlock()
-            }
-            CATransaction.flush()
-        }
-
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let cgContext = CGContext(
-                  data: nil,
-                  width: pixelsWide,
-                  height: pixelsHigh,
-                  bitsPerComponent: 8,
-                  bytesPerRow: 0,
-                  space: colorSpace,
-                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              )
-        else {
+        // Use native @2x cacheDisplay so CoreUI controls (disclosure chevrons, SF Symbols, buttons)
+        // render with full fidelity at Retina resolution.
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelsWide,
+            pixelsHigh: pixelsHigh,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
             window.orderOut(nil)
             return false
         }
+        rep.size = targetBounds.size
 
-        cgContext.interpolationQuality = .high
-        cgContext.setAllowsAntialiasing(true)
-        cgContext.setShouldAntialias(true)
-        cgContext.setAllowsFontSmoothing(true)
-        cgContext.setShouldSmoothFonts(true)
-
-        let renderBlock = {
-            if let rootLayer = hostingView.layer {
-                cgContext.saveGState()
-                if rootLayer.isGeometryFlipped {
-                    cgContext.translateBy(x: 0, y: CGFloat(pixelsHigh))
-                    cgContext.scaleBy(x: scale, y: -scale)
-                } else {
-                    cgContext.scaleBy(x: scale, y: scale)
-                }
-                rootLayer.render(in: cgContext)
-                cgContext.restoreGState()
-            }
+        let drawBlock = {
+            hostingView.cacheDisplay(in: targetBounds, to: rep)
         }
-
         if let appearance {
-            appearance.performAsCurrentDrawingAppearance(renderBlock)
+            appearance.performAsCurrentDrawingAppearance(drawBlock)
         } else {
-            renderBlock()
+            drawBlock()
         }
 
         window.orderOut(nil)
 
-        guard let cgImage = cgContext.makeImage() else {
-            return false
-        }
-
-        let rep = NSBitmapImageRep(cgImage: cgImage)
-        rep.size = targetBounds.size
         guard let pngData = rep.representation(using: .png, properties: [:]) else {
             return false
         }
