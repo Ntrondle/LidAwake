@@ -29,8 +29,6 @@ struct MenuBarView: View {
 
             if let errorMessage = manager.errorMessage {
                 feedbackBanner(text: errorMessage, isError: true)
-            } else if let statusMessage = manager.statusMessage {
-                feedbackBanner(text: statusMessage, isError: false)
             }
 
             Divider()
@@ -97,12 +95,26 @@ struct MenuBarView: View {
         }
     }
 
+    private var activeAccentLabelColor: Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+                return NSColor(red: 1.0, green: 0.66, blue: 0.22, alpha: 1.0)
+            } else {
+                return NSColor(red: 0.68, green: 0.28, blue: 0.0, alpha: 1.0)
+            }
+        })
+    }
+
+    private var activeButtonTint: Color {
+        Color(red: 0.85, green: 0.40, blue: 0.02)
+    }
+
     private var activeTimerCard: some View {
         VStack(spacing: 12) {
             VStack(spacing: 4) {
                 Text("LID-CLOSED SLEEP DISABLED")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.orange)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(activeAccentLabelColor)
                     .tracking(0.6)
 
                 Text(manager.formattedCountdown)
@@ -117,7 +129,11 @@ struct MenuBarView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
-            .background(Color.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(activeAccentLabelColor.opacity(0.22), lineWidth: 1)
+            )
 
             HStack(spacing: 8) {
                 ForEach(TimerPreset.extensions) { ext in
@@ -144,11 +160,13 @@ struct MenuBarView: View {
                         Image(systemName: "moon.zzz.fill")
                     }
                     Text("Re-enable Normal Sleep Now")
+                        .fontWeight(.semibold)
                 }
+                .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .tint(.orange)
+            .tint(activeButtonTint)
             .controlSize(.large)
             .disabled(manager.isBusy)
         }
