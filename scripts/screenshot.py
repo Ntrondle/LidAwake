@@ -146,10 +146,11 @@ def make_showcase(idle_img: Image.Image, active_img: Image.Image, sym_idle: Imag
     moon = sym_idle.convert("RGBA").resize((icon_sz, icon_sz), Image.Resampling.LANCZOS)
     pill_l_w = 34 * s
     pill_h = 22 * s
+    pill_fill = (206, 210, 218, 255)
     bd.rounded_rectangle(
         [left_cx - pill_l_w // 2, bar_cy - pill_h // 2, left_cx + pill_l_w // 2, bar_cy + pill_h // 2],
         radius=5 * s,
-        fill=(0, 0, 0, 26),
+        fill=pill_fill,
     )
     bar_layer.alpha_composite(moon, (left_cx - icon_sz // 2, bar_cy - icon_sz // 2))
 
@@ -164,7 +165,7 @@ def make_showcase(idle_img: Image.Image, active_img: Image.Image, sym_idle: Imag
     bd.rounded_rectangle(
         [right_cx - pill_r_w // 2, bar_cy - pill_h // 2, right_cx + pill_r_w // 2, bar_cy + pill_h // 2],
         radius=5 * s,
-        fill=(0, 0, 0, 26),
+        fill=pill_fill,
     )
     gx = right_cx - group_w // 2
     bar_layer.alpha_composite(sun, (gx, bar_cy - icon_sz // 2))

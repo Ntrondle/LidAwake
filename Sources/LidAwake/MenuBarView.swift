@@ -164,10 +164,13 @@ struct MenuBarView: View {
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(activeButtonTint)
+                )
             }
-            .buttonStyle(.borderedProminent)
-            .tint(activeButtonTint)
-            .controlSize(.large)
+            .buttonStyle(.plain)
             .disabled(manager.isBusy)
         }
     }
@@ -191,11 +194,16 @@ struct MenuBarView: View {
                 Task { await manager.reEnableNormalSleep() }
             } label: {
                 Label("Re-enable Normal Sleep Now", systemImage: "moon.zzz.fill")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color(red: 0.82, green: 0.16, blue: 0.14))
+                    )
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
-            .controlSize(.large)
+            .buttonStyle(.plain)
             .disabled(manager.isBusy)
 
             Text("Or attach a safety timer:")
