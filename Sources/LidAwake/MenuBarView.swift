@@ -174,13 +174,10 @@ struct MenuBarView: View {
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(activeButtonTint)
-                )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderedProminent)
+            .tint(activeButtonTint)
+            .controlSize(.large)
             .disabled(manager.isBusy)
         }
     }

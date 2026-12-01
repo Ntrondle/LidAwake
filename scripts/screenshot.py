@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Capture assets/screenshot.png deterministically using LidAwake's built-in 3x HiDPI screenshot mode.
+"""Capture assets/screenshot.png deterministically using LidAwake's built-in @2x Retina screenshot mode.
 
 Works identically on local macOS and headless/CI macOS runners (no Screen Recording permission,
 sudo, or AppleScript required). Renders both the Active timer popover and the Idle + Options
-popover on a transparent canvas with floating macOS menu bars, pointer arrows, and soft shadows.
+popover side-by-side on a transparent canvas beneath crisp macOS menu bar strips with pointer
+arrows, rounded popover chrome, and soft drop shadows.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_PATH = ROOT / "assets" / "screenshot.png"
-SCALE = 2  # Native macOS @2x Retina for full CoreUI compatibility and razor-sharp output
+SCALE = 2  # Native macOS @2x Retina capture
 
 
 def find_binary() -> Path:
@@ -62,125 +63,134 @@ def capture_state(
 
 
 def find_menubar_highlight_center_x(menubar: Image.Image) -> int:
-    """Locate the horizontal center of the highlighted LidAwake status item pill."""
+    """Locate the horizontal center of the highlighted LidAwake menu bar pill."""
     px = menubar.load()
     w, h = menubar.size
+    bg_r, bg_g, bg_b, _ = px[4, h // 2]
     y_probe = max(1, int(round(h * 0.20)))
-    xs = [x for x in range(w) if px[x, y_probe][3] > 12]
+    xs = []
+    for x in range(w):
+        r, g, b, _ = px[x, y_probe]
+        if abs(r - bg_r) + abs(g - bg_g) + abs(b - bg_b) > 14:
+            xs.append(x)
     if xs:
         return (min(xs) + max(xs)) // 2
     return w // 2
 
 
-def build_floating_menubar(menubar: Image.Image, s: int) -> tuple[Image.Image, Image.Image]:
-    """Wrap the captured SwiftUI menu bar strip in a crisp floating macOS menu bar pill."""
-    mw, mh = menubar.size
-    radius = 7 * s
-    bar_bg = (239, 240, 243, 255)
-    bar_border = (0, 0, 0, 38)
-
-    mask = Image.new("L", (mw, mh), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, mw - 1, mh - 1], radius=radius, fill=255)
-
-    surface = Image.new("RGBA", (mw, mh), bar_bg)
-    surface.alpha_composite(menubar, (0, 0))
-
-    bar = Image.new("RGBA", (mw, mh), (0, 0, 0, 0))
-    bar.paste(surface, (0, 0), mask)
-
-    outline = Image.new("RGBA", (mw, mh), (0, 0, 0, 0))
-    ImageDraw.Draw(outline).rounded_rectangle(
-        [0, 0, mw - 1, mh - 1],
-        radius=radius,
-        outline=bar_border,
-        width=max(1, s // 2),
-    )
-    return Image.alpha_composite(bar, outline), mask
-
-
-def build_floating_popover(popover: Image.Image, anchor_x: int, s: int) -> tuple[Image.Image, Image.Image]:
-    """Wrap the captured MenuBarView in macOS popover chrome (arrow, rounded corners, border)."""
+def compose_popover_card(
+    popover: Image.Image,
+    menubar: Image.Image,
+    is_dark: bool = False,
+) -> Image.Image:
+    """Wrap a captured menu bar strip + popover on a transparent canvas with macOS chrome and shadow."""
     pw, ph = popover.size
-    pop_radius = 12 * s
+    mw, mh = menubar.size
+    s = SCALE
+
+    radius = 12 * s
     arrow_w = 22 * s
     arrow_h = 11 * s
-    pop_bg = (246, 246, 248, 255)
-    pop_border = (0, 0, 0, 38)
-    pop_inner_hi = (255, 255, 255, 200)
+    bar_radius = 8 * s
+    gap_bar_to_arrow = 3 * s
 
-    anchor_x = max(pop_radius + arrow_w // 2 + 4 * s, min(pw - pop_radius - arrow_w // 2 - 4 * s, anchor_x))
-    total_h = arrow_h + ph
+    pad_x = 38 * s
+    pad_top = 24 * s
+    pad_bot = 50 * s
 
-    pop_mask = Image.new("L", (pw, total_h), 0)
+    popover_bg = (40, 40, 42, 255) if is_dark else (246, 246, 248, 255)
+    border_col = (255, 255, 255, 36) if is_dark else (0, 0, 0, 34)
+    inner_hi = (255, 255, 255, 20) if is_dark else (255, 255, 255, 180)
+    bar_border_col = (255, 255, 255, 30) if is_dark else (0, 0, 0, 28)
+
+    card_w = pw
+    pop_y0 = pad_top + mh + gap_bar_to_arrow
+    body_y0 = pop_y0 + arrow_h
+
+    total_w = card_w + 2 * pad_x
+    total_h = body_y0 + ph + pad_bot
+    canvas = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+
+    # 1. Rounded menu bar strip at top with subtle shadow
+    bar_mask = Image.new("L", (mw, mh), 0)
+    ImageDraw.Draw(bar_mask).rounded_rectangle([0, 0, mw - 1, mh - 1], radius=bar_radius, fill=255)
+    bar_rounded = Image.new("RGBA", (mw, mh), (0, 0, 0, 0))
+    bar_rounded.paste(menubar, (0, 0), bar_mask)
+    bar_outline = Image.new("RGBA", (mw, mh), (0, 0, 0, 0))
+    ImageDraw.Draw(bar_outline).rounded_rectangle(
+        [0, 0, mw - 1, mh - 1], radius=bar_radius, outline=bar_border_col, width=1
+    )
+    bar_rounded = Image.alpha_composite(bar_rounded, bar_outline)
+
+    bar_shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    ImageDraw.Draw(bar_shadow).rounded_rectangle(
+        [pad_x, pad_top + 4 * s, pad_x + mw - 1, pad_top + 4 * s + mh - 1],
+        radius=bar_radius,
+        fill=(0, 0, 0, 42),
+    )
+    bar_shadow = bar_shadow.filter(ImageFilter.GaussianBlur(radius=8 * s))
+    canvas = Image.alpha_composite(canvas, bar_shadow)
+    canvas.alpha_composite(bar_rounded, (pad_x, pad_top))
+
+    # 2. Popover mask (rounded rect + upward pointer arrow aligned to the highlighted status item)
+    anchor_x = find_menubar_highlight_center_x(menubar)
+    anchor_x = max(radius + arrow_w // 2 + 4 * s, min(card_w - radius - arrow_w // 2 - 4 * s, anchor_x))
+
+    pop_h_with_arrow = arrow_h + ph
+    pop_mask = Image.new("L", (card_w, pop_h_with_arrow), 0)
     md = ImageDraw.Draw(pop_mask)
-    md.rounded_rectangle([0, arrow_h, pw - 1, total_h - 1], radius=pop_radius, fill=255)
+    md.rounded_rectangle([0, arrow_h, card_w - 1, pop_h_with_arrow - 1], radius=radius, fill=255)
     md.polygon(
         [(anchor_x, 0), (anchor_x + arrow_w // 2, arrow_h + 1), (anchor_x - arrow_w // 2, arrow_h + 1)],
         fill=255,
     )
 
-    surface = Image.new("RGBA", (pw, total_h), pop_bg)
-    surface.paste(popover, (0, arrow_h))
+    pop_surface = Image.new("RGBA", (card_w, pop_h_with_arrow), popover_bg)
+    pop_surface.paste(popover, (0, arrow_h))
 
-    pop = Image.new("RGBA", (pw, total_h), (0, 0, 0, 0))
-    pop.paste(surface, (0, 0), pop_mask)
+    pop_clipped = Image.new("RGBA", (card_w, pop_h_with_arrow), (0, 0, 0, 0))
+    pop_clipped.paste(pop_surface, (0, 0), pop_mask)
 
-    border = Image.new("RGBA", (pw, total_h), (0, 0, 0, 0))
-    bd = ImageDraw.Draw(border)
-    bd.rounded_rectangle(
-        [1, arrow_h + 1, pw - 2, total_h - 2],
-        radius=max(1, pop_radius - 1),
-        outline=pop_inner_hi,
-        width=max(1, s // 2),
+    # Crisp 1px inner highlight + outer border across body and pointer arrow
+    outline = Image.new("RGBA", (card_w, pop_h_with_arrow), (0, 0, 0, 0))
+    od = ImageDraw.Draw(outline)
+    od.rounded_rectangle(
+        [1, arrow_h + 1, card_w - 2, pop_h_with_arrow - 2],
+        radius=max(1, radius - 1),
+        outline=inner_hi,
+        width=1,
     )
-    bd.rounded_rectangle(
-        [0, arrow_h, pw - 1, total_h - 1],
-        radius=pop_radius,
-        outline=pop_border,
-        width=max(1, s // 2),
+    od.rounded_rectangle(
+        [0, arrow_h, card_w - 1, pop_h_with_arrow - 1],
+        radius=radius,
+        outline=border_col,
+        width=1,
     )
-    bd.line(
+    od.line(
         [(anchor_x - arrow_w // 2 + 1, arrow_h), (anchor_x + arrow_w // 2 - 1, arrow_h)],
-        fill=pop_bg,
+        fill=popover_bg,
         width=max(3, s + 1),
     )
-    bd.line([(anchor_x - arrow_w // 2, arrow_h), (anchor_x, 0)], fill=pop_border, width=max(1, s // 2))
-    bd.line([(anchor_x, 0), (anchor_x + arrow_w // 2, arrow_h)], fill=pop_border, width=max(1, s // 2))
+    od.line([(anchor_x - arrow_w // 2, arrow_h), (anchor_x, 0)], fill=border_col, width=1)
+    od.line([(anchor_x, 0), (anchor_x + arrow_w // 2, arrow_h)], fill=border_col, width=1)
+    pop_clipped = Image.alpha_composite(pop_clipped, outline)
 
-    return Image.alpha_composite(pop, border), pop_mask
+    # 3. Soft two-layer macOS popover drop shadow on transparent canvas
+    shadow_far = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    sm_far = Image.new("L", canvas.size, 0)
+    sm_far.paste(pop_mask, (pad_x, pop_y0 + 14 * s))
+    shadow_far.paste((0, 0, 0, 68), (0, 0), sm_far)
+    shadow_far = shadow_far.filter(ImageFilter.GaussianBlur(radius=20 * s))
+    canvas = Image.alpha_composite(canvas, shadow_far)
 
+    shadow_near = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    sm_near = Image.new("L", canvas.size, 0)
+    sm_near.paste(pop_mask, (pad_x, pop_y0 + 3 * s))
+    shadow_near.paste((0, 0, 0, 32), (0, 0), sm_near)
+    shadow_near = shadow_near.filter(ImageFilter.GaussianBlur(radius=5 * s))
+    canvas = Image.alpha_composite(canvas, shadow_near)
 
-def paste_with_macos_shadow(
-    canvas: Image.Image,
-    item: Image.Image,
-    mask: Image.Image,
-    pos: tuple[int, int],
-    s: int,
-    far_alpha: int = 58,
-    far_blur: int = 18,
-    far_dy: int = 11,
-    near_alpha: int = 30,
-    near_blur: int = 4,
-    near_dy: int = 2,
-) -> Image.Image:
-    x, y = pos
-    w, h = canvas.size
-
-    sh_far = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    sm_far = Image.new("L", (w, h), 0)
-    sm_far.paste(mask, (x, y + far_dy * s))
-    sh_far.paste((0, 0, 0, far_alpha), (0, 0), sm_far)
-    sh_far = sh_far.filter(ImageFilter.GaussianBlur(radius=far_blur * s))
-    canvas = Image.alpha_composite(canvas, sh_far)
-
-    sh_near = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    sm_near = Image.new("L", (w, h), 0)
-    sm_near.paste(mask, (x, y + near_dy * s))
-    sh_near.paste((0, 0, 0, near_alpha), (0, 0), sm_near)
-    sh_near = sh_near.filter(ImageFilter.GaussianBlur(radius=near_blur * s))
-    canvas = Image.alpha_composite(canvas, sh_near)
-
-    canvas.alpha_composite(item, (x, y))
+    canvas.alpha_composite(pop_clipped, (pad_x, pop_y0))
     return canvas
 
 
@@ -205,54 +215,19 @@ def main() -> None:
             menubar_out=tmp / "idle_bar.png",
         )
 
-        s = SCALE
-        active_anchor = find_menubar_highlight_center_x(active_bar)
-        idle_anchor = find_menubar_highlight_center_x(idle_bar)
+        left_card = compose_popover_card(active_pop, active_bar)
+        right_card = compose_popover_card(idle_pop, idle_bar)
 
-        bar_l, bar_l_mask = build_floating_menubar(active_bar, s)
-        bar_r, bar_r_mask = build_floating_menubar(idle_bar, s)
-
-        pop_l, pop_l_mask = build_floating_popover(active_pop, active_anchor, s)
-        pop_r, pop_r_mask = build_floating_popover(idle_pop, idle_anchor, s)
-
-        pad_x = 34 * s
-        pad_top = 24 * s
-        pad_bot = 42 * s
-        col_gap = 46 * s
-        bar_to_pop = 4 * s
-
-        col_w = max(bar_l.width, pop_l.width, bar_r.width, pop_r.width)
-        bar_h = max(bar_l.height, bar_r.height)
-        max_pop_h = max(pop_l.height, pop_r.height)
-
-        total_w = 2 * pad_x + 2 * col_w + col_gap
-        total_h = pad_top + bar_h + bar_to_pop + max_pop_h + pad_bot
-
-        # 100% transparent canvas — floating windows + soft drop shadows stand out cleanly on GitHub README
-        canvas = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
-
-        left_x = pad_x
-        right_x = pad_x + col_w + col_gap
-        pop_y = pad_top + bar_h + bar_to_pop
-
-        # Floating menu bars
-        canvas = paste_with_macos_shadow(
-            canvas, bar_l, bar_l_mask, (left_x, pad_top), s,
-            far_alpha=36, far_blur=10, far_dy=5, near_alpha=22, near_blur=3, near_dy=1,
-        )
-        canvas = paste_with_macos_shadow(
-            canvas, bar_r, bar_r_mask, (right_x, pad_top), s,
-            far_alpha=36, far_blur=10, far_dy=5, near_alpha=22, near_blur=3, near_dy=1,
-        )
-
-        # Floating popovers
-        canvas = paste_with_macos_shadow(canvas, pop_l, pop_l_mask, (left_x, pop_y), s)
-        canvas = paste_with_macos_shadow(canvas, pop_r, pop_r_mask, (right_x, pop_y), s)
+        overlap = 32 * SCALE
+        out_w = left_card.width + right_card.width - overlap
+        out_h = max(left_card.height, right_card.height)
+        composite = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+        composite.alpha_composite(left_card, (0, 0))
+        composite.alpha_composite(right_card, (left_card.width - overlap, 0))
 
         OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-        # Save native @2x lossless 32-bit RGBA PNG (no scaling or palette loss)
-        canvas.save(OUT_PATH, format="PNG", optimize=True)
-        print(f"Saved {OUT_PATH} ({canvas.width}x{canvas.height}, {OUT_PATH.stat().st_size} bytes)")
+        composite.save(OUT_PATH, format="PNG", optimize=True)
+        print(f"Saved {OUT_PATH} ({composite.width}x{composite.height}, {OUT_PATH.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":
