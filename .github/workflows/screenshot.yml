@@ -1,0 +1,61 @@
+name: Update README screenshot
+
+# Runs automatically on UI/screenshot changes on main, on version/screenshot tags,
+# or manually from Actions -> Update README screenshot -> Run workflow.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Sources/**'
+      - 'scripts/screenshot.py'
+      - 'Info.plist'
+    tags:
+      - 'v*'
+      - 'screenshot*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  screenshot:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build LidAwake
+        run: swift build -c release
+
+      - name: Install Pillow & pngquant
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow
+          brew install pngquant || true
+
+      - name: Capture README screenshot
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" scripts/screenshot.py
+
+      - name: Upload screenshot artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lidawake-readme-screenshot
+          path: assets/screenshot.png
+
+      - name: Commit updated screenshot to main
+        run: |
+          cp assets/screenshot.png /tmp/lidawake_new_screenshot.png
+          git fetch origin main
+          git checkout -B main origin/main
+          cp /tmp/lidawake_new_screenshot.png assets/screenshot.png
+          if git ls-files --error-unmatch assets/screenshot.png >/dev/null 2>&1 && git diff --quiet assets/screenshot.png; then
+            echo "Screenshot unchanged; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/screenshot.png
+          git commit -m "Update README screenshot (${GITHUB_REF_NAME}) [skip ci]"
+          git push origin main

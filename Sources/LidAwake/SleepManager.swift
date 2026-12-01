@@ -125,6 +125,7 @@ final class SleepManager {
     private var wakeObserver: NSObjectProtocol?
     private var sentFiveMinuteWarning: Bool = false
     private var isExpiring: Bool = false
+    private var previewExpiryClockText: String?
 
     // MARK: - Computed Helpers
 
@@ -141,6 +142,9 @@ final class SleepManager {
     }
 
     var formattedExpiryClockTime: String? {
+        if let previewExpiryClockText {
+            return previewExpiryClockText
+        }
         guard let expiresAt else { return nil }
         let formatter = DateFormatter()
         formatter.timeStyle = .short
@@ -187,6 +191,27 @@ final class SleepManager {
 
         Task {
             await refreshFromSystem(reconcileSavedTimer: true)
+        }
+    }
+
+    /// Deterministic in-memory initializer used for headless README screenshot rendering.
+    init(
+        previewSleepDisabled: Bool,
+        previewRemainingSeconds: TimeInterval = 0,
+        previewExpiryClockText: String? = nil,
+        previewPasswordlessConfigured: Bool = true
+    ) {
+        self.reEnableOnQuit = true
+        self.notificationsEnabled = true
+        self.launchAtLogin = true
+        self.isPasswordlessConfigured = previewPasswordlessConfigured
+        self.isSleepDisabled = previewSleepDisabled
+        self.remainingSeconds = previewRemainingSeconds
+        self.previewExpiryClockText = previewExpiryClockText
+        if previewSleepDisabled && previewRemainingSeconds > 0 {
+            self.expiresAt = Date().addingTimeInterval(previewRemainingSeconds)
+        } else {
+            self.expiresAt = nil
         }
     }
 
@@ -453,6 +478,7 @@ final class SleepManager {
             return
         }
 
+        let previousDisplay = PmsetLogic.formatCountdown(remainingSeconds)
         remainingSeconds = remaining
 
         if !sentFiveMinuteWarning && remaining <= 5 * 60 && remaining > 4 * 60 {
@@ -463,7 +489,9 @@ final class SleepManager {
             )
         }
 
-        notifyAppearanceChanged()
+        if PmsetLogic.formatCountdown(remaining) != previousDisplay {
+            notifyAppearanceChanged()
+        }
     }
 
     private func handleTimerExpiry() async {

@@ -51,11 +51,14 @@ final class PmsetLogicTests: XCTestCase {
         XCTAssertEqual(PmsetLogic.formatCountdown(0), "00:00")
         XCTAssertEqual(PmsetLogic.formatCountdown(-5), "00:00")
         XCTAssertEqual(PmsetLogic.formatCountdown(0.2), "00:01")
-        XCTAssertEqual(PmsetLogic.formatCountdown(59), "00:59")
-        XCTAssertEqual(PmsetLogic.formatCountdown(60), "01:00")
-        XCTAssertEqual(PmsetLogic.formatCountdown(3599), "59:59")
-        XCTAssertEqual(PmsetLogic.formatCountdown(3600), "1:00:00")
-        XCTAssertEqual(PmsetLogic.formatCountdown(3661), "1:01:01")
+        XCTAssertEqual(PmsetLogic.formatCountdown(59), "00:01")
+        XCTAssertEqual(PmsetLogic.formatCountdown(60), "00:01")
+        XCTAssertEqual(PmsetLogic.formatCountdown(61), "00:02")
+        XCTAssertEqual(PmsetLogic.formatCountdown(45 * 60), "00:45")
+        XCTAssertEqual(PmsetLogic.formatCountdown(3599), "01:00")
+        XCTAssertEqual(PmsetLogic.formatCountdown(3600), "01:00")
+        XCTAssertEqual(PmsetLogic.formatCountdown(3661), "01:02")
+        XCTAssertEqual(PmsetLogic.formatCountdown(90 * 60), "01:30")
     }
 
     func testReconcileTransitions() {
