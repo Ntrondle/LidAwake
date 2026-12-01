@@ -88,7 +88,7 @@ private final class CaptureAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
 
         let screenScale = NSScreen.main?.backingScaleFactor ?? 1.0
         let manager: SleepManager
@@ -135,14 +135,14 @@ private final class CaptureAppDelegate: NSObject, NSApplicationDelegate {
             barWindowAndHost = pair
         }
 
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
         popWindow.makeKeyAndOrderFront(nil)
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             guard let self else { return }
 
             self.refit(window: popWindow, host: popHost)
-            NSApp.activate()
+            NSApp.activate(ignoringOtherApps: true)
             popWindow.makeKeyAndOrderFront(nil)
 
             fputs(
