@@ -16,8 +16,7 @@ public struct TimerPreset: Identifiable, Hashable, Sendable {
         TimerPreset(title: "30m", seconds: 30 * 60),
         TimerPreset(title: "1h", seconds: 60 * 60),
         TimerPreset(title: "2h", seconds: 2 * 60 * 60),
-        TimerPreset(title: "4h", seconds: 4 * 60 * 60),
-        TimerPreset(title: "8h", seconds: 8 * 60 * 60)
+        TimerPreset(title: "4h", seconds: 4 * 60 * 60)
     ]
 
     public static let extensions: [TimerPreset] = [

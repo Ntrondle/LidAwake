@@ -8,6 +8,7 @@ struct MenuBarView: View {
 
     @State private var customHours: Int = 0
     @State private var customMinutes: Int = 45
+    @State private var isEditingCustom: Bool = false
     @State private var showOptions: Bool = false
 
     private let presetColumns = [
@@ -16,10 +17,10 @@ struct MenuBarView: View {
         GridItem(.flexible(), spacing: 8)
     ]
 
+    private let presetGridHeight: CGFloat = 70
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            headerSection
-
             if !manager.isPasswordlessConfigured {
                 passwordlessSetupBanner
             }
@@ -42,74 +43,6 @@ struct MenuBarView: View {
         }
         .padding(16)
         .frame(width: 320)
-    }
-
-    // MARK: - Header
-
-    private var headerSection: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(statusColor.opacity(0.16))
-                    .frame(width: 34, height: 34)
-                Image(systemName: manager.menuBarSymbolName)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(statusColor)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("LidAwake")
-                    .font(.headline)
-                Text(statusSubtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            statusBadge
-        }
-    }
-
-    private var statusColor: Color {
-        if manager.isExternalOverride {
-            return .red
-        } else if manager.isSleepDisabled {
-            return .orange
-        } else {
-            return .green
-        }
-    }
-
-    private var statusSubtitle: String {
-        if manager.isSleepDisabled {
-            return "disablesleep = 1 (lid stays awake)"
-        } else {
-            return "disablesleep = 0 (normal sleep)"
-        }
-    }
-
-    private var statusBadge: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 7, height: 7)
-            Text(badgeLabel)
-                .font(.caption.weight(.medium))
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(statusColor.opacity(0.12), in: Capsule())
-    }
-
-    private var badgeLabel: String {
-        if manager.isExternalOverride {
-            return "No Timer"
-        } else if manager.isSleepDisabled {
-            return "Awake"
-        } else {
-            return "Normal"
-        }
     }
 
     // MARK: - Passwordless Setup Banner
@@ -188,12 +121,14 @@ struct MenuBarView: View {
 
             HStack(spacing: 8) {
                 ForEach(TimerPreset.extensions) { ext in
-                    Button(ext.title) {
+                    Button {
                         manager.extendTimer(by: ext.seconds)
+                    } label: {
+                        Text(ext.title)
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .frame(maxWidth: .infinity)
                     .disabled(manager.isBusy)
                 }
             }
@@ -249,16 +184,8 @@ struct MenuBarView: View {
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
 
-            LazyVGrid(columns: presetColumns, spacing: 8) {
-                ForEach(TimerPreset.defaults) { preset in
-                    Button(preset.title) {
-                        manager.attachTimerToExternalOverride(for: preset.seconds)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity)
-                    .disabled(manager.isBusy)
-                }
+            presetOrCustomGrid { duration in
+                manager.attachTimerToExternalOverride(for: duration)
             }
         }
     }
@@ -268,12 +195,79 @@ struct MenuBarView: View {
             Text("Disable Lid-Closed Sleep For")
                 .font(.subheadline.weight(.semibold))
 
-            LazyVGrid(columns: presetColumns, spacing: 8) {
-                ForEach(TimerPreset.defaults) { preset in
+            presetOrCustomGrid { duration in
+                Task { await manager.disableSleep(for: duration) }
+            }
+        }
+    }
+
+    /// 3x2 preset grid where the 6th slot ("Custom") switches in-place without changing popover size.
+    private func presetOrCustomGrid(onSelect: @escaping (TimeInterval) -> Void) -> some View {
+        Group {
+            if isEditingCustom {
+                VStack(spacing: 8) {
+                    HStack(spacing: 14) {
+                        Stepper(value: $customHours, in: 0...23) {
+                            Text("\(customHours)h")
+                                .monospacedDigit()
+                                .frame(minWidth: 28, alignment: .trailing)
+                        }
+                        .controlSize(.small)
+
+                        Stepper(value: $customMinutes, in: 0...55, step: 5) {
+                            Text("\(customMinutes)m")
+                                .monospacedDigit()
+                                .frame(minWidth: 32, alignment: .trailing)
+                        }
+                        .controlSize(.small)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button {
+                            isEditingCustom = false
+                        } label: {
+                            Text("Cancel")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button {
+                            let duration = TimeInterval(customHours * 3600 + customMinutes * 60)
+                            isEditingCustom = false
+                            onSelect(duration)
+                        } label: {
+                            Text("Start")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(manager.isBusy || (customHours == 0 && customMinutes == 0))
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else {
+                LazyVGrid(columns: presetColumns, spacing: 8) {
+                    ForEach(TimerPreset.defaults) { preset in
+                        Button {
+                            onSelect(preset.seconds)
+                        } label: {
+                            Text(preset.title)
+                                .font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(manager.isBusy)
+                    }
+
                     Button {
-                        Task { await manager.disableSleep(for: preset.seconds) }
+                        isEditingCustom = true
                     } label: {
-                        Text(preset.title)
+                        Text("Custom")
                             .font(.subheadline.weight(.medium))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 4)
@@ -281,42 +275,10 @@ struct MenuBarView: View {
                     .buttonStyle(.bordered)
                     .disabled(manager.isBusy)
                 }
+                .frame(maxHeight: .infinity)
             }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Custom Limit")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-
-                HStack(spacing: 8) {
-                    Stepper(value: $customHours, in: 0...23) {
-                        Text("\(customHours)h")
-                            .monospacedDigit()
-                            .frame(minWidth: 28, alignment: .trailing)
-                    }
-                    .controlSize(.small)
-
-                    Stepper(value: $customMinutes, in: 0...55, step: 5) {
-                        Text("\(customMinutes)m")
-                            .monospacedDigit()
-                            .frame(minWidth: 32, alignment: .trailing)
-                    }
-                    .controlSize(.small)
-
-                    Spacer(minLength: 4)
-
-                    Button("Start") {
-                        let duration = TimeInterval(customHours * 3600 + customMinutes * 60)
-                        Task { await manager.disableSleep(for: duration) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(manager.isBusy || (customHours == 0 && customMinutes == 0))
-                }
-            }
-            .padding(10)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
+        .frame(height: presetGridHeight)
     }
 
     // MARK: - Feedback
@@ -402,23 +364,13 @@ struct MenuBarView: View {
 
     private var footerSection: some View {
         HStack {
-            Button {
-                Task { await manager.refreshFromSystem(reconcileSavedTimer: false) }
-            } label: {
-                Label("Sync", systemImage: "arrow.clockwise")
-                    .font(.caption)
-            }
-            .buttonStyle(.borderless)
-            .disabled(manager.isBusy)
-
             Spacer()
 
             Button("Quit LidAwake") {
                 onQuit()
             }
-            .buttonStyle(.borderless)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         }
     }
 }
