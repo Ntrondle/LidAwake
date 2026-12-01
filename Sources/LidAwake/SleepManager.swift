@@ -121,6 +121,7 @@ final class SleepManager {
 
     private var tickTimer: Timer?
     private var syncTimer: Timer?
+    private var currentSyncInterval: TimeInterval = 0
     private var wakeObserver: NSObjectProtocol?
     private var sentFiveMinuteWarning: Bool = false
     private var isExpiring: Bool = false
@@ -177,7 +178,7 @@ final class SleepManager {
         self.isPasswordlessConfigured = FileManager.default.fileExists(atPath: PmsetLogic.sudoersPath)
         self.launchAtLogin = Self.currentLaunchAtLoginStatus()
 
-        startTimers()
+        updateTimerSchedules()
         observeSystemWake()
 
         if notificationsEnabled {
@@ -191,7 +192,10 @@ final class SleepManager {
 
     func shutdown() {
         tickTimer?.invalidate()
+        tickTimer = nil
         syncTimer?.invalidate()
+        syncTimer = nil
+        currentSyncInterval = 0
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }
@@ -213,10 +217,11 @@ final class SleepManager {
         guard succeeded else { return }
 
         let targetDate = Date().addingTimeInterval(duration)
-        setActiveTimer(expiresAt: targetDate)
         isSleepDisabled = true
+        setActiveTimer(expiresAt: targetDate)
         sentFiveMinuteWarning = duration <= 5 * 60
         statusMessage = "Lid-closed sleep disabled until \(formattedExpiryClockTime ?? "")."
+        updateTimerSchedules()
         notifyAppearanceChanged()
     }
 
@@ -240,6 +245,7 @@ final class SleepManager {
         setActiveTimer(expiresAt: targetDate)
         sentFiveMinuteWarning = duration <= 5 * 60
         statusMessage = "Timer attached — sleep will re-enable at \(formattedExpiryClockTime ?? "")."
+        updateTimerSchedules()
         notifyAppearanceChanged()
     }
 
@@ -258,6 +264,7 @@ final class SleepManager {
         } else {
             statusMessage = "Normal lid-closed sleep re-enabled."
         }
+        updateTimerSchedules()
         notifyAppearanceChanged()
     }
 
@@ -348,6 +355,7 @@ final class SleepManager {
             clearActiveTimer()
         }
 
+        updateTimerSchedules()
         notifyAppearanceChanged()
     }
 
@@ -382,20 +390,36 @@ final class SleepManager {
         return false
     }
 
-    private func startTimers() {
-        tickTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.handleTick()
+    private func updateTimerSchedules() {
+        // Only run the 1s countdown timer while a timer is actually active
+        if hasActiveTimer {
+            if tickTimer == nil {
+                let timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.handleTick()
+                    }
+                }
+                timer.tolerance = 0.15
+                tickTimer = timer
             }
+        } else if let existingTick = tickTimer {
+            existingTick.invalidate()
+            tickTimer = nil
         }
-        tickTimer?.tolerance = 0.15
 
-        syncTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                await self?.refreshFromSystem(reconcileSavedTimer: false)
+        // Poll pmset -g every 30s when idle (normal sleep), or every 5s while sleep is disabled
+        let desiredSyncInterval: TimeInterval = isSleepDisabled ? 5.0 : 30.0
+        if currentSyncInterval != desiredSyncInterval || syncTimer == nil {
+            syncTimer?.invalidate()
+            let timer = Timer.scheduledTimer(withTimeInterval: desiredSyncInterval, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    await self?.refreshFromSystem(reconcileSavedTimer: false)
+                }
             }
+            timer.tolerance = isSleepDisabled ? 1.0 : 5.0
+            syncTimer = timer
+            currentSyncInterval = desiredSyncInterval
         }
-        syncTimer?.tolerance = 1.0
     }
 
     private func observeSystemWake() {
@@ -463,6 +487,7 @@ final class SleepManager {
                 body: "Action needed: click LidAwake to re-enable normal sleep (or install passwordless helper)."
             )
         }
+        updateTimerSchedules()
         notifyAppearanceChanged()
     }
 
