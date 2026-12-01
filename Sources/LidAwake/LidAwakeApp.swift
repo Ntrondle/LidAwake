@@ -6,164 +6,17 @@ import SwiftUI
 struct LidAwakeMain {
     @MainActor
     static func main() {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-
-        if let screenshotDir = screenshotOutputDirectory() {
-            let ok = ScreenshotRenderer.renderAll(to: URL(fileURLWithPath: screenshotDir))
-            exit(ok ? 0 : 1)
+        if let outputPath = ProcessInfo.processInfo.environment["LIDAWAKE_SCREENSHOT"], !outputPath.isEmpty {
+            exit(ScreenshotCapture.run(outputPath: outputPath))
         }
 
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
         let delegate = AppDelegate()
         app.delegate = delegate
         withExtendedLifetime(delegate) {
             app.run()
         }
-    }
-
-    private static func screenshotOutputDirectory() -> String? {
-        if let envDir = ProcessInfo.processInfo.environment["LIDAWAKE_SCREENSHOT_DIR"], !envDir.isEmpty {
-            return envDir
-        }
-        let args = CommandLine.arguments
-        if let idx = args.firstIndex(of: "--screenshot"), idx + 1 < args.count {
-            return args[idx + 1]
-        }
-        return nil
-    }
-}
-
-@MainActor
-enum ScreenshotRenderer {
-    static func renderAll(to dir: URL) -> Bool {
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let appearance = NSAppearance(named: .aqua)
-            NSApp.appearance = appearance
-
-            let idleManager = SleepManager(
-                previewSleepDisabled: false,
-                previewPasswordlessConfigured: true
-            )
-            let activeManager = SleepManager(
-                previewSleepDisabled: true,
-                previewRemainingSeconds: 75 * 60,
-                previewExpiryClockText: "10:15",
-                previewPasswordlessConfigured: true
-            )
-
-            try renderPopover(manager: idleManager, to: dir.appendingPathComponent("idle.png"))
-            try renderPopover(manager: activeManager, to: dir.appendingPathComponent("active.png"))
-            try renderMenuBarSymbol("moon.zzz", to: dir.appendingPathComponent("symbol_idle.png"))
-            try renderMenuBarSymbol("sun.max.fill", to: dir.appendingPathComponent("symbol_active.png"))
-            return true
-        } catch {
-            fputs("Screenshot rendering failed: \(error)\n", stderr)
-            return false
-        }
-    }
-
-    private static func renderPopover(manager: SleepManager, to url: URL) throws {
-        let bgColor = NSColor(calibratedRed: 0.945, green: 0.945, blue: 0.952, alpha: 1.0)
-        let rootView = MenuBarView(manager: manager, onQuit: {})
-            .background(Color(nsColor: bgColor))
-            .environment(\.colorScheme, .light)
-
-        let hostingView = NSHostingView(rootView: rootView)
-        hostingView.appearance = NSAppearance(named: .aqua)
-
-        let initialSize = hostingView.fittingSize
-        let window = NSWindow(
-            contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: initialSize),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        window.appearance = NSAppearance(named: .aqua)
-        window.isOpaque = true
-        window.backgroundColor = bgColor
-        window.contentView = hostingView
-        window.orderFront(nil)
-
-        hostingView.frame = NSRect(origin: .zero, size: initialSize)
-        hostingView.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
-
-        let finalSize = hostingView.fittingSize
-        window.setContentSize(finalSize)
-        hostingView.frame = NSRect(origin: .zero, size: finalSize)
-        hostingView.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-
-        let scale = 2
-        let pixelWidth = max(1, Int(ceil(finalSize.width)) * scale)
-        let pixelHeight = max(1, Int(ceil(finalSize.height)) * scale)
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: pixelWidth,
-            pixelsHigh: pixelHeight,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ) else {
-            throw NSError(domain: "LidAwake.Screenshot", code: 1)
-        }
-        rep.size = finalSize
-        hostingView.cacheDisplay(in: hostingView.bounds, to: rep)
-        window.orderOut(nil)
-
-        guard let png = rep.representation(using: .png, properties: [:]) else {
-            throw NSError(domain: "LidAwake.Screenshot", code: 2)
-        }
-        try png.write(to: url)
-    }
-
-    private static func renderMenuBarSymbol(_ symbolName: String, to url: URL) throws {
-        let config = NSImage.SymbolConfiguration(pointSize: 28, weight: .medium)
-            .applying(.init(hierarchicalColor: .black))
-        guard let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config)
-        else {
-            throw NSError(domain: "LidAwake.Screenshot", code: 3)
-        }
-
-        let size = NSSize(width: 48, height: 48)
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: Int(size.width),
-            pixelsHigh: Int(size.height),
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ) else {
-            throw NSError(domain: "LidAwake.Screenshot", code: 4)
-        }
-
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        let imgSize = symbol.size
-        let drawRect = NSRect(
-            x: (size.width - imgSize.width) / 2,
-            y: (size.height - imgSize.height) / 2,
-            width: imgSize.width,
-            height: imgSize.height
-        )
-        symbol.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0)
-        NSGraphicsContext.restoreGraphicsState()
-
-        guard let png = rep.representation(using: .png, properties: [:]) else {
-            throw NSError(domain: "LidAwake.Screenshot", code: 5)
-        }
-        try png.write(to: url)
     }
 }
 

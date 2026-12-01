@@ -9,7 +9,17 @@ struct MenuBarView: View {
     @State private var customHours: Int = 0
     @State private var customMinutes: Int = 45
     @State private var isEditingCustom: Bool = false
-    @State private var showOptions: Bool = false
+    @State private var showOptions: Bool
+
+    init(
+        manager: SleepManager,
+        initialShowOptions: Bool = false,
+        onQuit: @escaping () -> Void
+    ) {
+        self.manager = manager
+        self._showOptions = State(initialValue: initialShowOptions)
+        self.onQuit = onQuit
+    }
 
     private let presetColumns = [
         GridItem(.flexible(), spacing: 8),
