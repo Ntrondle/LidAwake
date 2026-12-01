@@ -1,0 +1,48 @@
+name: Build LidAwake
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build & Test (macOS arm64)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Swift version
+        run: swift --version
+
+      - name: Test and build LidAwake.app
+        run: ./scripts/build-app.sh
+
+      - name: Package LidAwake.app zip
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent build/LidAwake.app build/LidAwake-macos-arm64.zip
+          ls -lh build/LidAwake-macos-arm64.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LidAwake-macos-arm64
+          path: build/LidAwake-macos-arm64.zip
+          if-no-files-found: error
+
+      - name: Create GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            build/LidAwake-macos-arm64.zip \
+            --title "LidAwake ${GITHUB_REF_NAME}" \
+            --generate-notes
