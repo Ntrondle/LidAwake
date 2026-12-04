@@ -123,8 +123,10 @@ final class SleepManager {
     private var syncTimer: Timer?
     private var currentSyncInterval: TimeInterval = 0
     private var wakeObserver: NSObjectProtocol?
+    private var timerActivity: NSObjectProtocol?
     private var sentFiveMinuteWarning: Bool = false
     private var isExpiring: Bool = false
+    private var expiryFailedForTarget: Date?
     private var previewExpiryClockText: String?
 
     // MARK: - Computed Helpers
@@ -221,6 +223,7 @@ final class SleepManager {
         syncTimer?.invalidate()
         syncTimer = nil
         currentSyncInterval = 0
+        endTimerActivity()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }
@@ -352,9 +355,11 @@ final class SleepManager {
     }
 
     func refreshFromSystem(reconcileSavedTimer: Bool = false) async {
+        guard !isBusy, !isExpiring else { return }
         isPasswordlessConfigured = FileManager.default.fileExists(atPath: PmsetLogic.sudoersPath)
 
         let result = await ShellRunner.run(executable: PmsetLogic.pmsetPath, arguments: ["-g"])
+        guard !isBusy, !isExpiring else { return }
         guard result.succeeded, let observedDisabled = PmsetLogic.parseSleepDisabled(from: result.stdout) else {
             return
         }
@@ -375,7 +380,9 @@ final class SleepManager {
         case .resumeTimer(let target):
             setActiveTimer(expiresAt: target)
         case .restoreSleepNow:
-            await handleTimerExpiry()
+            if expiryFailedForTarget != savedDate {
+                await handleTimerExpiry()
+            }
         case .markExternalOverride:
             clearActiveTimer()
         }
@@ -416,34 +423,57 @@ final class SleepManager {
     }
 
     private func updateTimerSchedules() {
-        // Only run the 1s countdown timer while a timer is actually active
+        // Only run the 1s countdown timer while a timer is actually active.
+        // Hold an App Nap–exempt activity token so macOS does not throttle or suspend the timer
+        // while the lid is closed and no windows are visible.
         if hasActiveTimer {
+            beginTimerActivityIfNeeded()
             if tickTimer == nil {
-                let timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
                     Task { @MainActor [weak self] in
                         self?.handleTick()
                     }
                 }
                 timer.tolerance = 0.15
+                RunLoop.main.add(timer, forMode: .common)
                 tickTimer = timer
             }
-        } else if let existingTick = tickTimer {
-            existingTick.invalidate()
-            tickTimer = nil
+        } else {
+            if let existingTick = tickTimer {
+                existingTick.invalidate()
+                tickTimer = nil
+            }
+            endTimerActivity()
         }
 
         // Poll pmset -g every 30s when idle (normal sleep), or every 5s while sleep is disabled
         let desiredSyncInterval: TimeInterval = isSleepDisabled ? 5.0 : 30.0
         if currentSyncInterval != desiredSyncInterval || syncTimer == nil {
             syncTimer?.invalidate()
-            let timer = Timer.scheduledTimer(withTimeInterval: desiredSyncInterval, repeats: true) { [weak self] _ in
+            let timer = Timer(timeInterval: desiredSyncInterval, repeats: true) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     await self?.refreshFromSystem(reconcileSavedTimer: false)
                 }
             }
             timer.tolerance = isSleepDisabled ? 1.0 : 5.0
+            RunLoop.main.add(timer, forMode: .common)
             syncTimer = timer
             currentSyncInterval = desiredSyncInterval
+        }
+    }
+
+    private func beginTimerActivityIfNeeded() {
+        guard timerActivity == nil else { return }
+        timerActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .suddenTerminationDisabled],
+            reason: "LidAwake countdown timer active"
+        )
+    }
+
+    private func endTimerActivity() {
+        if let token = timerActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            timerActivity = nil
         }
     }
 
@@ -472,8 +502,10 @@ final class SleepManager {
         if remaining <= 0 {
             remainingSeconds = 0
             notifyAppearanceChanged()
-            Task {
-                await handleTimerExpiry()
+            if expiryFailedForTarget != expiresAt {
+                Task {
+                    await handleTimerExpiry()
+                }
             }
             return
         }
@@ -499,16 +531,38 @@ final class SleepManager {
         isExpiring = true
         defer { isExpiring = false }
 
+        let targetAtExpiry = expiresAt
         let succeeded = await applyPmset(disableSleep: false)
         if succeeded {
             clearActiveTimer()
             isSleepDisabled = false
-            statusMessage = "Timer finished — normal sleep re-enabled."
+            let shouldSleep = SystemPower.shouldSleepNowOnExpiry()
+            statusMessage = shouldSleep
+                ? "Timer finished — normal sleep re-enabled and putting Mac to sleep."
+                : "Timer finished — normal sleep re-enabled."
             sendNotification(
                 title: "Normal Sleep Re-enabled",
-                body: "LidAwake timer finished and ran pmset -a disablesleep 0."
+                body: shouldSleep
+                    ? "LidAwake timer finished and put your Mac to sleep with the lid closed."
+                    : "LidAwake timer finished and ran pmset -a disablesleep 0."
             )
+            updateTimerSchedules()
+            notifyAppearanceChanged()
+
+            if shouldSleep {
+                await SystemPower.waitUntilSleepEnabled()
+                // Brief pause so cleared timer state and notification flush before sleep; re-check lid state.
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if SystemPower.shouldSleepNowOnExpiry() {
+                    let slept = await SystemPower.sleepSystemNow()
+                    if !slept {
+                        errorMessage = "Normal sleep re-enabled, but automatic sleep request failed."
+                    }
+                }
+            }
+            return
         } else {
+            expiryFailedForTarget = targetAtExpiry
             errorMessage = "Timer expired, but admin authorization is required to re-enable sleep."
             sendNotification(
                 title: "LidAwake Timer Expired",
@@ -533,6 +587,7 @@ final class SleepManager {
     private func setActiveTimer(expiresAt date: Date) {
         self.expiresAt = date
         self.remainingSeconds = max(0, date.timeIntervalSinceNow)
+        self.expiryFailedForTarget = nil
         UserDefaults.standard.set(date.timeIntervalSince1970, forKey: DefaultsKey.expiresAt)
     }
 
@@ -540,6 +595,7 @@ final class SleepManager {
         self.expiresAt = nil
         self.remainingSeconds = 0
         self.sentFiveMinuteWarning = false
+        self.expiryFailedForTarget = nil
         UserDefaults.standard.removeObject(forKey: DefaultsKey.expiresAt)
     }
 

@@ -43,7 +43,9 @@ final class PmsetLogicTests: XCTestCase {
 
         let rule = PmsetLogic.sudoersRule(for: "alice")
         XCTAssertNotNil(rule)
-        XCTAssertTrue(rule?.contains("alice ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0") == true)
+        XCTAssertTrue(
+            rule?.contains("alice ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset sleepnow") == true
+        )
         XCTAssertNil(PmsetLogic.sudoersRule(for: "alice;id"))
     }
 
@@ -82,5 +84,21 @@ final class PmsetLogicTests: XCTestCase {
             PmsetLogic.reconcile(systemSleepDisabled: true, savedExpiresAt: nil, now: now),
             .markExternalOverride
         )
+    }
+
+    func testShouldSleepOnExpiry() {
+        // Lid open: never force sleep
+        XCTAssertFalse(PmsetLogic.shouldSleepOnExpiry(isLidClosed: false, hasExternalDisplay: false, isOnACPower: false))
+        XCTAssertFalse(PmsetLogic.shouldSleepOnExpiry(isLidClosed: false, hasExternalDisplay: false, isOnACPower: true))
+        XCTAssertFalse(PmsetLogic.shouldSleepOnExpiry(isLidClosed: false, hasExternalDisplay: true, isOnACPower: false))
+        XCTAssertFalse(PmsetLogic.shouldSleepOnExpiry(isLidClosed: false, hasExternalDisplay: true, isOnACPower: true))
+
+        // Lid closed without external display: always sleep (both battery and AC)
+        XCTAssertTrue(PmsetLogic.shouldSleepOnExpiry(isLidClosed: true, hasExternalDisplay: false, isOnACPower: false))
+        XCTAssertTrue(PmsetLogic.shouldSleepOnExpiry(isLidClosed: true, hasExternalDisplay: false, isOnACPower: true))
+
+        // Lid closed with external display: sleep on battery, stay awake in native AC clamshell mode
+        XCTAssertTrue(PmsetLogic.shouldSleepOnExpiry(isLidClosed: true, hasExternalDisplay: true, isOnACPower: false))
+        XCTAssertFalse(PmsetLogic.shouldSleepOnExpiry(isLidClosed: true, hasExternalDisplay: true, isOnACPower: true))
     }
 }

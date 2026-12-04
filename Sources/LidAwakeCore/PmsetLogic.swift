@@ -67,12 +67,13 @@ public enum PmsetLogic {
         }
     }
 
-    /// Generates the minimal, tightly scoped sudoers rule allowing only toggling `pmset -a disablesleep 1/0`.
+    /// Generates the minimal, tightly scoped sudoers rule allowing only toggling `pmset -a disablesleep 1/0`
+    /// and requesting immediate sleep (`pmset sleepnow`) when a timer expires with the lid closed.
     public static func sudoersRule(for username: String) -> String? {
         guard isValidUsername(username) else { return nil }
         return """
         # Managed by LidAwake - allows toggling lid-closed sleep without a password prompt
-        \(username) ALL=(root) NOPASSWD: \(pmsetPath) -a disablesleep 1, \(pmsetPath) -a disablesleep 0
+        \(username) ALL=(root) NOPASSWD: \(pmsetPath) -a disablesleep 1, \(pmsetPath) -a disablesleep 0, \(pmsetPath) sleepnow
         """
     }
 
@@ -118,5 +119,19 @@ public enum PmsetLogic {
         } else {
             return .restoreSleepNow
         }
+    }
+
+    /// Determines whether the Mac should be put to sleep immediately after a timer expires
+    /// and `pmset -a disablesleep 0` has been applied.
+    ///
+    /// Clearing `disablesleep` while the lid is already closed does not retroactively trigger
+    /// clamshell sleep on macOS. Sleep immediately whenever the lid is closed, except in
+    /// native clamshell desktop mode (external display connected while on AC power).
+    public static func shouldSleepOnExpiry(
+        isLidClosed: Bool,
+        hasExternalDisplay: Bool,
+        isOnACPower: Bool
+    ) -> Bool {
+        isLidClosed && !(hasExternalDisplay && isOnACPower)
     }
 }
